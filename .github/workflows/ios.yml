@@ -67,3 +67,75 @@ jobs:
         with:
           name: phonebox-ios-simulator
           path: ios/PhoneBox/build/Build/Products/Debug-iphonesimulator/PhoneBox.app
+
+  device:
+    name: iOS Device build (unsigned .ipa)
+    runs-on: macos-15
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Show the Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate the Xcode project
+        working-directory: ios/PhoneBox
+        run: xcodegen generate
+
+      - name: Build the Device app (unsigned)
+        working-directory: ios/PhoneBox
+        run: |
+          xcodebuild \
+            -project PhoneBox.xcodeproj \
+            -scheme PhoneBox \
+            -configuration Debug \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Check the bundle (panel assets and shim copied in)
+        working-directory: ios/PhoneBox
+        run: |
+          set -eu
+          app="build/Build/Products/Debug-iphoneos/PhoneBox.app"
+          test -f "$app/Info.plist"
+          test -f "$app/PanelShim.js"
+          test -f "$app/www/index.html"
+          test -f "$app/www/main.js"
+          test -f "$app/www/widgets/basic.js"
+          test -f "$app/www/style.css"
+
+      - name: Package the unsigned .ipa
+        working-directory: ios/PhoneBox
+        run: |
+          set -eu
+          mkdir -p Payload
+          cp -r "build/Build/Products/Debug-iphoneos/PhoneBox.app" Payload/
+          zip -r PhoneBox.ipa Payload
+          ls -lh PhoneBox.ipa
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: phonebox-ios-device
+          path: ios/PhoneBox/PhoneBox.ipa
+
+      - name: Publish the .ipa to the device-ipa branch
+        continue-on-error: true
+        run: |
+          set -eu
+          cp ios/PhoneBox/PhoneBox.ipa /tmp/PhoneBox.ipa
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan device-ipa
+          git rm -rf . || true
+          cp /tmp/PhoneBox.ipa PhoneBox.ipa
+          git add PhoneBox.ipa
+          git commit -m "Device .ipa (unsigned) from ${GITHUB_SHA}"
+          git push origin device-ipa --force
